@@ -6,6 +6,10 @@
 #include <APEX/PidManager.h>
 #include <APEX/PidDetector.h>
 #include <RDFNodeAccumulator.h>
+#include <APEX/S2Event.h>
+#include <APEX/VDC/Track.h>
+#include <APEX/Cerenkov.h>
+#include <APEX/Cerenkov/Hit.h>
 #include <APEX/S2Hit.h>
 #include <APEX/PmtData.h>
 // ROOT 
@@ -35,44 +39,67 @@ void gen_pid_data(EArmMode arm_mode, RDFNodeAccumulator& rna, const PidManager* 
   
   using rvecd = ROOT::VecOps::RVec<double>; 
 
-  rna.Define(arm+"_cerenkov_paddles", [](const rvecd& adc, const rvecd& tdc) {
+  rna.Define(arm+"_cerenkov_hits", [is_RHRS](ROOT::RVec<S2Event>& events, const rvecd& adc, const rvecd& tdc) {
       
       //add only the hits that have non-null TDC times
-      ROOT::RVec<PmtData> paddles; paddles.reserve(adc.size()); 
+      ROOT::RVec<Cerenkov::Hit> hits; hits.reserve(adc.size()); 
 
-      for (int i=0; i<n_cerenkov_paddles; i++) {
+      auto& event = events.front(); 
+      event.RefereshEventPointers();   
 
-        double t = tdc.at(i); 
+      for (std::size_t i=0; i<adc.size(); i++) {
+
+        // TDC (relative to event's S2 hit time)
+        double uncorrected_time = tdc[i]; 
         
-        if ( std::fabs(t) > 1. ) continue;
+        if ( std::fabs(uncorrected_time) > 1. ) continue;
 
-        paddles.push_back({ i, adc.at(i), tdc.at(i) });
+        Cerenkov::Hit hit(
+          is_RHRS, (int)i, adc[i], 
+          uncorrected_time - event.S2Time()
+        ); 
+
+        bool is_associated = false; 
+        
+        for(auto& track : event.GetCollection<VDC::Track>()) {
+          if (Cerenkov::is_track_associated(i, track)) { is_associated=true; break; }
+        }
+
+        if (is_associated) {
+          hits.emplace_back( std::move(hit) );
+        }
       }
       
-      return paddles;
+      return hits;
       
-    }, {arm+".cer.a_c", arm+".cer.t_c"});
+    }, {arm+"_S2Events", arm+".cer.a_c", arm+".cer.t_c"});
 
-  rna.DefineOutput(arm+"_cer_paddle", [](const ROOT::RVec<PmtData>& hits) {
+  rna.DefineOutput(arm+"_cer_paddle", [](const ROOT::RVec<Cerenkov::Hit>& hits) {
     
     ROOT::RVec<int> v; v.reserve(hits.size());
-    for (const auto& hit : hits) { v.push_back(hit.index); }
+    for (const auto& hit : hits) { v.push_back(hit.PMT()); }
     return v; 
   }, {arm+"_cerenkov_paddles"}); 
   
   
-  rna.DefineOutput(arm+"_cer_time", [](const ROOT::RVec<PmtData>& hits) {
+  rna.DefineOutput(arm+"_cer_time", [](const ROOT::RVec<Cerenkov::Hit>& hits) {
     
     rvecd v; v.reserve(hits.size());
-    for (const auto& hit : hits) { v.push_back(hit.tdc); }
+    for (const auto& hit : hits) { v.push_back(hit.Time()); }
+    return v; 
+  }, {arm+"_cerenkov_paddles"}); 
+    
+  rna.DefineOutput(arm+"_cer_time_RMS", [](const ROOT::RVec<Cerenkov::Hit>& hits) {
+    
+    rvecd v; v.reserve(hits.size());
+    for (const auto& hit : hits) { v.push_back(hit.T_RMS()); }
     return v; 
   }, {arm+"_cerenkov_paddles"}); 
   
-  
-  rna.DefineOutput(arm+"_cer_adc", [](const ROOT::RVec<PmtData>& hits) {
+  rna.DefineOutput(arm+"_cer_adc", [](const ROOT::RVec<Cerenkov::Hit>& hits) {
       
     rvecd v; v.reserve(hits.size());
-    for (const auto& hit : hits) { v.push_back(hit.adc); }
+    for (const auto& hit : hits) { v.push_back(hit.ADC()); }
     return v; 
   }, {arm+"_cerenkov_paddles"}); 
 

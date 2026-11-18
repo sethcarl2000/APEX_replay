@@ -15,6 +15,7 @@ set(src_replay
     user_analysis_classes/PidDetector.cxx
     user_analysis_classes/PidManager.cxx
     user_analysis_classes/ReactVertex.cxx
+    user_analysis_classes/Cerenkov.cxx
     user_analysis_classes/RMatrixD.cxx
     user_analysis_classes/S2.cxx
     user_analysis_classes/S2Hit.cxx
@@ -60,6 +61,7 @@ set(headers_replay
     include/APEX/EventCounter.h
     include/APEX/S2.h
     include/APEX/Cerenkov.h
+    include/APEX/Cerenkov/Hit.h
     include/APEX/S2Hit.h
     include/APEX/S2Event.h
     include/APEX/ObjCollection.h 
