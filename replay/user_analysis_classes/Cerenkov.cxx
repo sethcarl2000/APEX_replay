@@ -42,30 +42,30 @@ namespace {
 
     // PMT offsets - RHRS
     constexpr std::array<double, N_pmts> pmt_offsets_RHRS {
-        -1257.181*units::ns,
-        -1261.814*units::ns,
-        -1263.031*units::ns,
-        -1256.503*units::ns,
-        -1260.580*units::ns,
-        -1258.804*units::ns,
-        -1259.583*units::ns,
-        -1259.150*units::ns,
-        -1260.436*units::ns,
-        -1259.217*units::ns
+        (-1257.181 - 5.600)*units::ns,
+        (-1261.814 - 5.600)*units::ns,
+        (-1263.031 - 5.600)*units::ns,
+        (-1256.503 - 5.600)*units::ns,
+        (-1260.580 - 5.600)*units::ns,
+        (-1258.804 - 5.600)*units::ns,
+        (-1259.583 - 5.600)*units::ns,
+        (-1259.150 - 5.600)*units::ns,
+        (-1260.436 - 5.600)*units::ns,
+        (-1259.217 - 5.600)*units::ns
     }; 
 
     // PMT offsets - LHRS
     constexpr std::array<double, N_pmts> pmt_offsets_LHRS {
-        -1386.854*units::ns,
-        -1386.777*units::ns,
-        -1390.323*units::ns,
-        -1384.659*units::ns,
-        -1389.198*units::ns,
-        -1387.543*units::ns,
-        -1388.646*units::ns,
-        -1386.887*units::ns,
-        -1388.787*units::ns,
-        -1391.747*units::ns
+        (-1386.854 - 4.660)*units::ns,
+        (-1386.777 - 4.660)*units::ns,
+        (-1390.323 - 4.660)*units::ns,
+        (-1384.659 - 4.660)*units::ns,
+        (-1389.198 - 4.660)*units::ns,
+        (-1387.543 - 4.660)*units::ns,
+        (-1388.646 - 4.660)*units::ns,
+        (-1386.887 - 4.660)*units::ns,
+        (-1388.787 - 4.660)*units::ns,
+        (-1391.747 - 4.660)*units::ns
     }; 
 
     // skew-normal information 
@@ -128,7 +128,7 @@ namespace {
         { 1375.,  +1.0856*units::ns,  +3.5326*units::ns,  -1.3635*units::ns,  +5.5047*units::ns, +3.48458384e+00},
         { 1625.,  +0.8269*units::ns,  +3.2596*units::ns,  -1.4597*units::ns,  +5.0591*units::ns, +3.36147909e+00},
         { 1875.,  +0.5296*units::ns,  +3.0466*units::ns,  -1.6022*units::ns,  +4.7327*units::ns, +3.38770491e+00},
-        { 2125.,  +0.3029*units::ns,  +2.8204*units::ns,  -1.7050*units::ns,  +4.3519*units::ns, +3.20055281e+00},
+        { 2125.,  +0.3029*units::ns,  +5.6004*units::ns,  -1.7050*units::ns,  +4.3519*units::ns, +3.20055281e+00},
         { 2375.,  +0.0477*units::ns,  +2.6224*units::ns,  -1.7852*units::ns,  +4.0752*units::ns, +3.39965884e+00},
         { 2625.,  -0.1009*units::ns,  +2.4704*units::ns,  -1.8372*units::ns,  +3.8314*units::ns, +3.34078431e+00},
         { 2875.,  -0.2325*units::ns,  +2.2880*units::ns,  -1.8598*units::ns,  +3.5319*units::ns, +3.21170693e+00},
@@ -211,7 +211,7 @@ std::pair<double,double> t_corrected(bool is_RHRS, int i_pmt, double adc, double
     const auto& ad0 = adc_corr_data[i0];
     const auto& ad1 = adc_corr_data[i1];
 
-    double modulo = (adc - adc_0)/d_adc - ((double)i0); 
+    double modulo = std::min( std::max( (adc - adc_0)/d_adc - ((double)i0), 0.), 1. ); 
 
     double t_adc_corr = ad0.t_mode + modulo*(ad1.t_mode - ad0.t_mode); 
     double RMS        = ad0.RMS    + modulo*(ad1.RMS    - ad0.RMS); 
