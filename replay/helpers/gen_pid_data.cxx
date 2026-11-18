@@ -79,7 +79,7 @@ void gen_pid_data(EArmMode arm_mode, RDFNodeAccumulator& rna, const PidManager* 
     ROOT::RVec<int> v; v.reserve(hits.size());
     for (const auto& hit : hits) { v.push_back(hit.PMT()); }
     return v; 
-  }, {arm+"_cerenkov_paddles"}); 
+  }, {arm+"_cerenkov_hits"}); 
   
   
   rna.DefineOutput(arm+"_cer_time", [](const ROOT::RVec<Cerenkov::Hit>& hits) {
@@ -87,21 +87,21 @@ void gen_pid_data(EArmMode arm_mode, RDFNodeAccumulator& rna, const PidManager* 
     rvecd v; v.reserve(hits.size());
     for (const auto& hit : hits) { v.push_back(hit.Time()); }
     return v; 
-  }, {arm+"_cerenkov_paddles"}); 
+  }, {arm+"_cerenkov_hits"}); 
     
   rna.DefineOutput(arm+"_cer_time_RMS", [](const ROOT::RVec<Cerenkov::Hit>& hits) {
     
     rvecd v; v.reserve(hits.size());
     for (const auto& hit : hits) { v.push_back(hit.T_RMS()); }
     return v; 
-  }, {arm+"_cerenkov_paddles"}); 
+  }, {arm+"_cerenkov_hits"}); 
   
   rna.DefineOutput(arm+"_cer_adc", [](const ROOT::RVec<Cerenkov::Hit>& hits) {
       
     rvecd v; v.reserve(hits.size());
     for (const auto& hit : hits) { v.push_back(hit.ADC()); }
     return v; 
-  }, {arm+"_cerenkov_paddles"}); 
+  }, {arm+"_cerenkov_hits"}); 
 
   //now, lets define the pre-shower & shower
   rna.DefineOutput(arm+"_ps_adc", [](const rvecd& v){ return v; },
