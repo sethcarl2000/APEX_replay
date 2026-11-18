@@ -1,6 +1,7 @@
 
 // APEX
 #include "gaus_integrate.h"
+#include "PDFCanvas.h"
 #include <APEX/S2.h>
 #include <APEX/Cerenkov.h>
 #include <APEX/units.h> 
@@ -109,8 +110,8 @@ bool is_track_associated(bool is_RHRS, int i_pmt, double x, double y)
 
 void calibrate_cerenkov_time(
     std::string infile_path="data-v2/replay-NEW.4016.root", 
-    std::string outgraphic_path="plots/Cerenkov_pmt_offsets_TEST",
-    std::string outfile_path="data/csv/cerenkov_pmt_offsets-TEST.txt"
+    std::string outgraphic_path="plots/Cerenkov_pmt_offsets",
+    std::string outfile_path="data/csv/cerenkov_pmt_offsets.txt"
 )
 {
     ROOT::EnableImplicitMT(); 
@@ -164,6 +165,8 @@ void calibrate_cerenkov_time(
     for (const bool is_RHRS : {true, false}) {
 
         std::string arm = is_RHRS ? "R" : "L"; 
+
+        PDFCanvas canv_pmt_offsets(outgraphic_path+"_"+arm+"HRS.pdf"); 
 
         const double pmt_err_min = is_RHRS ? -1280*units::ns : -1400*units::ns; 
         const double pmt_err_max = is_RHRS ? -1240*units::ns : -1370*units::ns; 
@@ -292,6 +295,7 @@ void calibrate_cerenkov_time(
                 }
             }; 
 
+            canv = canv_pmt_offsets(); 
             canv->cd(); 
             canv->Clear(); 
 
@@ -331,8 +335,8 @@ void calibrate_cerenkov_time(
             canv->Modified(); 
             canv->Update(); 
 
-            if (!outgraphic_path.empty())
-                save_canv_as_pdf(outgraphic_path + "_"+arm+"HRS"+ ".pdf"); 
+            if (!outgraphic_path.empty()) canv_pmt_offsets.write_page(); 
+                //save_canv_as_pdf(outgraphic_path + "_"+arm+"HRS"+ ".pdf"); 
 
             
             canv->cd(); 
@@ -343,8 +347,7 @@ void calibrate_cerenkov_time(
             canv->Modified(); 
             canv->Update(); 
             
-            if (!outgraphic_path.empty())
-                save_canv_as_pdf(outgraphic_path + "_"+arm+"HRS"+ ".pdf"); 
+            if (!outgraphic_path.empty()) canv_pmt_offsets.write_page(); 
 
         }
         
@@ -492,7 +495,8 @@ void calibrate_cerenkov_time(
 
 
         auto yax = hist_tdc_adc->GetYaxis(); 
-        auto slice_canv = new TCanvas; 
+        PDFCanvas slice_canv(Form("plots/%sHRS_cerenkov_adc_slice.pdf", arm.c_str()));  
+
         for (int iy=1; iy<=yax->GetNbins(); iy++) {
 
             double adc = yax->GetBinCenter(iy); 
@@ -507,7 +511,7 @@ void calibrate_cerenkov_time(
             slice->SetTitle(Form("%sHRS, ADC=[%.0f,%.0f];Paddle (T_{cer} + ToF_{cer->S2}) - T_{S2} (ns)", 
                 arm.c_str(), yax->GetBinLowEdge(iy), yax->GetBinUpEdge(iy)
             ));
-            slice_canv->Clear(); 
+            slice_canv()->Clear(); 
 
             //slice->Draw(); 
             
@@ -525,7 +529,7 @@ void calibrate_cerenkov_time(
             f_skewnormal->SetParameter(2, l); // width 
             f_skewnormal->SetParameter(3, alpha); //skewness 
 
-            auto fit_result = slice->Fit("f_skewnormal", "R S");
+            auto fit_result = slice->Fit("f_skewnormal", "R Q S");
             double skewnormal_mode; 
             if (static_cast<int>(fit_result)==0 && fit_result->IsValid()) {
             
@@ -560,14 +564,12 @@ void calibrate_cerenkov_time(
                 );
             }
 
-            slice_canv->Modified(); 
-            slice_canv->Update(); 
+            slice_canv()->Modified(); 
+            slice_canv()->Update(); 
 
-
-            slice_canv->Print(Form("plots/%sHRS_cerenkov_adc_slice.pdf%s", arm.c_str(), (iy==1?"[":""))); 
+            slice_canv.write_page(); 
         }
         outfile << "}\n"; 
-        slice_canv->Print(Form("plots/%sHRS_cerenkov_adc_slice.pdf]", arm.c_str()));     
     }
     outfile.close(); 
 }
