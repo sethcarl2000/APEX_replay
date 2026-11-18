@@ -41,7 +41,7 @@ namespace Cerenkov
     /// @param i_pmt PMT mirror number [0-9]
     /// @param track VDC track to check association
     /// @return 'true' if a track's intercept with the cerenkov-mirror plane is likely associated with this track, 'false' otherwise. 
-    inline bool is_track_associated(int i_pmt, const APEX::VDC::Track& track); 
+    bool is_track_associated(int i_pmt, const APEX::VDC::Track& track); 
 
     /// @brief Determine corrected cerenkov paddle time 
     /// @param is_RHRS 'true'=RHRS, 'false'=LHRS
