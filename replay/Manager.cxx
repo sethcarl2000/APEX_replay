@@ -2,6 +2,7 @@
 #include <APEX/replay.h>
 #include <APEX/utils.h>
 #include <APEX/units.h>
+#include <APEX/EventData.hpp>
 #include <APEX/replay/helpers.h>
 #include <APEX/replay/Manager.h>
 #include <APEX/run_parameters.h>
@@ -411,6 +412,18 @@ int Manager::Process(const std::string& path_input, const std::string& stem_outp
 
     //generate pid data
     helpers::gen_pid_data(is_RHRS ? kRHRS : kLHRS, rna, &pid_manager); 
+    
+    if (DoEventDataOutput()) {
+      rna.DefineOutput(arm+"_EventData", [](ROOT::RVec<S2Event>& events){ 
+        
+        ROOT::RVec<EventData> evdata; evdata.reserve(events.size());
+        for (auto& event : events) {
+          event.RefereshEventPointers(); 
+          evdata.emplace_back(EventData::Construct(event)); 
+        }
+        return evdata; 
+      }, {arm+"_S2Events"}); 
+    }
   }
 
   //let's do some react-vertex calculations
@@ -489,6 +502,7 @@ int Manager::Process(const std::string& path_input, const std::string& stem_outp
   //rna.SetAbortOnError(false);
 
   try {  
+
     rna.Snapshot("track_data", path_output); 
   } catch (const std::exception& e) {
     Error(__func__, "Something went wrong trying to make a snapshot.\n what(): %s", e.what());

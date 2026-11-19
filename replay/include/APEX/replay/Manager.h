@@ -24,6 +24,8 @@ private:
     int fArmMode{kBothArms}; 
     int fRunNumber{0}; 
 
+    bool fDoEventDataOutput{false};
+
 public: 
     //default ctor. 
     Manager(); 
@@ -39,8 +41,11 @@ public:
     /// @param segment_number index of the rawfile 'segment' for rawfiles that had to be split into smaller pieces (starts at 0)
     int Process(const std::string& path_input, const std::string& stem_output, int rawfile_number, int segment_number);
 
-
-    //setters / getters
+    /// @brief 'true' = save output data in the APEX::EventData format (so an an entire S2Event can be reconstructed)
+    void SetEventDataOutput(bool _v) { fDoEventDataOutput=_v; }
+    
+    /// @return 'true' = save output data in the APEX::EventData format (so an an entire S2Event can be reconstructed)
+    bool DoEventDataOutput() const { return fDoEventDataOutput; }
 
     /// @brief Set the max. number of threads. true maximum is capped at number of threads available in slurm job / on machine. 
     /// @param n_threads max n. threads to run concurrently. 0 = use all available concurrent threads 
