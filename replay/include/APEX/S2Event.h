@@ -166,6 +166,8 @@ public:
 
   EventHandler& GetEventHandler() { return *fEventHandler.get(); } 
 
+  const EventHandler& GetEventHandler() const { return *fEventHandler.get(); }
+
   double Get_tauSigma() const { return fEventHandler->Get_tauSigma(); } 
 
   bool Is_RHRS() const { return fis_RHRS; }
