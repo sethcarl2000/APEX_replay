@@ -2,6 +2,7 @@
 #define APEX_S2Event_H 
 
 #include <APEX/utils.h>
+#include <APEX/Cerenkov/Hit.h>
 #include <APEX/ObjCollection.h>
 #include <APEX/S2.h> 
 #include <APEX/VDC.h>
@@ -11,6 +12,7 @@
 #include <APEX/VDC/ChamberPair.h>
 #include <APEX/VDC/Track.h>
 #include <APEX/EventHandler.h>
+// ROOT 
 #include <ROOT/RVec.hxx>
 // stdlib
 #include <vector>
@@ -173,6 +175,10 @@ public:
     auto& tracks = std::get<ObjCollection<VDC::Track>>( fObjects ); 
     for (auto& track : tracks) track.SetEvent(this); 
   }
+
+  // the cerenkov hits will not be overwritten, so they don't need to have a unique id. 
+  // thus, they can just be stored in an ordinary vector 
+  ROOT::RVec<Cerenkov::Hit> fCerenkovHits{}; 
 
 };
 

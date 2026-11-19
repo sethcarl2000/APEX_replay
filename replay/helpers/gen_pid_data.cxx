@@ -69,6 +69,8 @@ void gen_pid_data(EArmMode arm_mode, RDFNodeAccumulator& rna, const PidManager* 
           hits.emplace_back( std::move(hit) );
         }
       }
+      // save the hits in the event 
+      event.fCerenkovHits = hits; 
       
       return hits;
       
