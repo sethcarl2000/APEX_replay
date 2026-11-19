@@ -44,47 +44,55 @@ set(src_replay
 
 set(headers_replay
 # ---   replay manager 
-    include/APEX/replay/Manager.h
+    APEX/replay/Manager.h
 # ---   replay header
-    include/APEX/replay.h
+    APEX/replay.h
 # ---   run parameters 
-    include/APEX/run_parameters.h
+    APEX/run_parameters.h
 # ---   some unit definitions
-    include/APEX/units.h
+    APEX/units.h
 # ---   replay helpers
-    include/APEX/replay/helpers.h
+    APEX/replay/helpers.h
 # --    misc. replay helpers
-    include/APEX/replay/EventCounter.h
-    include/APEX/replay/UniqueIDGenerator.h
+    APEX/replay/EventCounter.h
+    APEX/replay/UniqueIDGenerator.h
 # ---   user analysis classes 
-    include/APEX/PmtData.h
-    include/APEX/EventCounter.h
-    include/APEX/S2.h
-    include/APEX/Cerenkov.h
-    include/APEX/Cerenkov/Hit.h
-    include/APEX/S2Hit.h
-    include/APEX/S2Event.h
-    include/APEX/ObjCollection.h 
-    include/APEX/ReactVertex.h
-    include/APEX/PidDetector.h
-    include/APEX/EventHandler.h
-    include/APEX/VDC.h
-    include/APEX/VDC/Track.h
-    include/APEX/VDC/HitGroup.h
-    include/APEX/VDC/HitCluster.h
-    include/APEX/VDC/ChamberPair.h
-    include/APEX/VDC/Hit.h
-    include/APEX/PidManager.h
+    APEX/PmtData.h
+    APEX/replay/EventCounter.h
+    APEX/S2.h
+    APEX/Cerenkov.h
+    APEX/Cerenkov/Hit.h
+    APEX/S2Hit.h
+    APEX/S2Event.h
+    APEX/ObjCollection.h 
+    APEX/ReactVertex.h
+    APEX/PidDetector.h
+    APEX/EventHandler.h
+    APEX/VDC.h
+    APEX/VDC/Track.h
+    APEX/VDC/HitGroup.h
+    APEX/VDC/HitCluster.h
+    APEX/VDC/ChamberPair.h
+    APEX/VDC/Hit.h
+    APEX/PidManager.h
 # ---   misc. helpers
-    include/RDFNodeAccumulator.h
-    include/RMatrixD.h
+    RDFNodeAccumulator.h
+    RMatrixD.h
+# ---   eventdata, for saving data to files 
+    APEX/EventData.hpp
 )
 
 include(GNUInstallDirs)
-include(PoddCMakeEnv)
+#include(PoddCMakeEnv)
 
 # add the shared library 
 add_library(APEX_replay SHARED ${src_replay})
+
+# add the include dir
+target_include_directories(APEX_replay 
+    PUBLIC 
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
 
 # use debug 
 target_compile_options(APEX_replay PRIVATE -g -Wall -Wextra)
@@ -93,11 +101,12 @@ if (DEBUG)
     target_compile_definitions(APEX_replay PRIVATE DEBUG)
 endif()
 
-# add the include dir
-target_include_directories(APEX_replay 
-    PUBLIC 
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-)
 # link against ROOT
 target_link_libraries(APEX_replay PUBLIC ROOT::Core ROOT::RIO ROOT::ROOTDataFrame ROOT::MathCore ROOT::Physics APEX_utils)
+
+root_generate_dictionary(
+    G__APEX_replay ${headers_replay}
+    MODULE APEX_replay
+    LINKDEF ${CMAKE_CURRENT_SOURCE_DIR}/include/LinkDef.h 
+)
 
