@@ -62,6 +62,9 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
     auto canv_xpivot_vs_dt = new TCanvas; //("plots/xpivot_vs_dt.pdf"); 
     canv_xpivot_vs_dt->Divide(2,1); 
 
+    auto canv_driftT_vs_driftW = new TCanvas; 
+    canv_driftT_vs_driftW->Divide(2,1); 
+
     for (const bool is_RHRS : {true, false}) {
 
         const std::string arm = is_RHRS ? "R" : "L";    
@@ -111,7 +114,60 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
                     for (int i=0; i<APEX::VDC::kN_planes; i++) ret.emplace_back(track.S2_t()/APEX::units::ns); 
                 }); 
                 return ret; 
-            }, {"events"});
+            }, {"events"})
+
+            .Define("track_drift_data", [is_RHRS](Rv<APEX::S2Event>& events){
+
+                using wt_pair = std::pair<double,double>; 
+
+                Rv<wt_pair> ret; 
+
+                std::size_t n_hits{0};
+                for_each_track(events, [&](const APEX::VDC::Track& track){
+                    APEX::VDC::for_each_plane([&]<APEX::VDC::Plane P>(){ 
+                        n_hits += static_cast<std::size_t>( track.GetGroup<P>().Nhits() ); 
+                    }); 
+                }); 
+
+                ret.reserve(n_hits);
+
+                for_each_track(events, [&](const APEX::VDC::Track& track){
+                    APEX::VDC::for_each_plane([&]<APEX::VDC::Plane P>(){
+
+                        // get the number / position of the closest VDC wire 
+                        const int plane = APEX::VDC::number<P>(); 
+
+                        double x_int = track.GetIntercept<P>(); 
+                        double slope = track.Slope<P>();
+
+                        const auto& group = track.GetGroup<P>();  
+
+                        for (const auto& hit : track.GetGroup<P>()) {
+
+                            double x = hit.WirePos(); 
+
+                            // drift-distance (we use 'w', because in uvw coords, the w-axis is normal to the uv-plane)
+                            double w = std::fabs( slope*(x - x_int) );
+                            double tau = hit.Time() - track.ToF<P>(x);  
+                            ret.emplace_back( w/APEX::units::mm, tau/APEX::units::ns );
+                        }
+                    }); 
+                });     
+
+                return ret; 
+            }, {"events"})
+            
+            .Define("drift_w", [](const Rv<std::pair<double,double>>& v){
+                Rv<double> ret; ret.reserve(v.size()); 
+                for (const auto& [w, t] : v) ret.emplace_back(w); 
+                return ret; 
+            }, {"track_drift_data"})
+
+            .Define("drift_t", [](const Rv<std::pair<double,double>>& v){
+                Rv<double> ret; ret.reserve(v.size()); 
+                for (const auto& [w, t] : v) ret.emplace_back(t); 
+                return ret; 
+            }, {"track_drift_data"});
 
         constexpr double wire_spacing_mm = APEX::VDC::kWireSpacing / APEX::units::mm; 
 
@@ -130,6 +186,14 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
                 100, -wire_spacing_mm/2., +wire_spacing_mm/2.,
                 100, dt_min/APEX::units::ns, dt_max/APEX::units::ns
             }, "x_minus_pivot", "track_dt"); 
+
+        auto hist_w_vs_t = df_out  
+            .Histo2D<Rv<double>>({
+                "h_w_vs_t", 
+                Form("%sHRS - Drift-distance vs Drift-time (Rel. to t_{S2}, ToF corrected);drift-distance (mm);drift-time (rel. to S2-time) (ns)",arm.c_str()), 
+                100, 0.0, 22.5,
+                100, -50., 400.
+            }, "drift_w", "drift_t"); 
 
         
 
@@ -192,6 +256,9 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
 
         canv_xpivot_vs_dt->cd(is_RHRS ? 1 : 2); 
         hist_xpviot_vs_dt->DrawCopy("col"); 
+
+        canv_driftT_vs_driftW->cd(is_RHRS ? 1 : 2); 
+        hist_w_vs_t->DrawCopy("col"); 
     }   
 
     //canv_xpivot->Print("plots/x_intercept_minus_x_pivot.pdf");
