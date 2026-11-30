@@ -1,11 +1,15 @@
 
 // APEX
 #include "gaus_integrate.h"
+#include "find_quantile.h"
+#include "MakeTGraph.h"
 #include "PDFCanvas.h"
 #include <APEX/S2.h>
 #include <APEX/Cerenkov.h>
 #include <APEX/units.h> 
 #include <APEX/utils.h>
+// fmt 
+#include <fmt/base.h> 
 // ROOT
 #include <TF1.h> 
 #include <TH1D.h> 
@@ -29,6 +33,7 @@
 #include <memory> 
 #include <fstream> 
 #include <algorithm> 
+#include <type_traits> 
 
 
 template<typename T> using Rv = ROOT::VecOps::RVec<T>; 
@@ -106,6 +111,36 @@ bool is_track_associated(bool is_RHRS, int i_pmt, double x, double y)
     if ( std::fabs(y - y_mirror) > 0.5*mirror_width_Y(is_RHRS) ) return false; 
 
     return true; 
+}
+
+double get_p_value(auto&& expr, TAxis* xax, double x0)
+{
+    static_assert(std::is_invocable_r_v<double, decltype(expr)&, double>,
+        "Expression must take double as arg. and return double"
+    );
+
+    //find norm. 
+    double integral_before=0.; 
+    double integral=0.; 
+    for (int i=1; i<xax->GetNbins(); i++) {
+        double 
+            x_min{xax->GetBinLowEdge(i)},
+            x_max{xax->GetBinUpEdge(i)};
+        
+        double val = gaus_integrate(expr, x_min, x_max); 
+        if (val < 0.) {
+            throw std::logic_error(fmt::format(
+                "in <get_p_value>: funciton integrated over the interval [{:+.4e}, {:+.4e}] returned non-positive value: {:+.4e}",
+                x_min, x_max, val
+            ));
+        }
+
+        integral += val; 
+        
+        if (x0 > x_min)
+            integral_before += val*std::max( 1., (x0 - x_min)/(x_max - x_min) ); 
+    }
+    return integral_before / integral; 
 }
 
 void calibrate_cerenkov_time(
@@ -497,6 +532,8 @@ void calibrate_cerenkov_time(
         auto yax = hist_tdc_adc->GetYaxis(); 
         PDFCanvas slice_canv(Form("plots/%sHRS_cerenkov_adc_slice.pdf", arm.c_str()));  
 
+        std::vector<double> pts_1sig_lo, pts_1sig_hi, pts_mode, pts_ADC; 
+
         for (int iy=1; iy<=yax->GetNbins(); iy++) {
 
             double adc = yax->GetBinCenter(iy); 
@@ -553,6 +590,21 @@ void calibrate_cerenkov_time(
                         arm.c_str(), yax->GetBinLowEdge(iy),yax->GetBinUpEdge(iy), x0, l, alpha, 
                         skewnormal_mode
                     ); 
+
+                    //find mode, 1-sigma low, and 1-sigma above (+/-34.13%)
+                    double p_mode = get_p_value(*f_skewnormal, xax, skewnormal_mode); 
+                    double t_1sig_lo = find_quantile(slice, p_mode - 0.3413); 
+                    double t_1sig_hi = find_quantile(slice, p_mode + 0.3413); 
+                    
+                    pts_ADC.emplace_back(yax->GetBinCenter(iy)); 
+
+                    pts_mode.emplace_back(skewnormal_mode); 
+                    pts_1sig_lo.emplace_back(t_1sig_lo); 
+                    pts_1sig_hi.emplace_back(t_1sig_hi); 
+
+                    std::printf("%sHRS, slice [%.0f,%.0f] mode %.3f (low: %.3f,  hi: %.3f)\n", 
+                        arm.c_str(), yax->GetBinLowEdge(iy),yax->GetBinUpEdge(iy), skewnormal_mode, t_1sig_lo, t_1sig_hi
+                    ); 
                 }
 
                 // compute the variance 
@@ -563,12 +615,21 @@ void calibrate_cerenkov_time(
                     adc, skewnormal_mode, RMS, x0, l, alpha, (iy==yax->GetNbins()?"":",")
                 );
             }
-
-            slice_canv()->Modified(); 
+            slice_canv()->Modified();   
             slice_canv()->Update(); 
 
             slice_canv.write_page(); 
+        
         }
+
+        //now, let's go back to 
+
+        canv_all_tdc_adc->cd(is_RHRS ? 1 : 2); 
+        auto graph = MakeTGraph(pts_mode, pts_ADC); 
+        graph->SetLineColor(kBlack); 
+        graph->SetLineWidth(2); 
+        graph->Draw("SAME"); 
+
         outfile << "}\n"; 
     }
     outfile.close(); 
