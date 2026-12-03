@@ -5,11 +5,17 @@
 #include <APEX/EventData.hpp>
 #include <APEX/run_parameters.h>
 #include <APEX/S2Event.h>
+#include <APEX/EventHandler.h>
+#include <APEX/S2Hit.h>
 #include <APEX/units.h> 
 #include <APEX/VDC/Track.h>
 #include <APEX/VDC/HitGroup.h>
 #include <APEX/VDC/Hit.h>
 #include <APEX/VDC.h>
+// analysis uitls
+//#include <analysis_utils/ROOT/MakeTGraph.hpp> 
+// fmt
+#include <fmt/format.h>
 // ROOT
 #include <ROOT/RDataFrame.hxx>
 #include <ROOT/RVec.hxx>
@@ -18,6 +24,7 @@
 #include <TPad.h> 
 #include <TGraph.h>
 #include <TLine.h> 
+#include <TLegend.h> 
 // stdlib
 #include <string> 
 #include <vector> 
@@ -44,7 +51,7 @@ void for_each_track(Rv<APEX::S2Event>& events, F&& expr) {
     return; 
 } 
 
-void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/drift_time_vs_drift_dist")
+void test_VDC_drift_calibs(std::string path, int run_number=4016, std::string path_outgraphic="plots/drift_time_vs_drift_dist")
 {
     ROOT::EnableImplicitMT(); 
 
@@ -56,6 +63,9 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
     auto canv_x_reco = new TCanvas; 
     canv_x_reco->Divide(2,1);
 
+    auto canv_slope = new TCanvas; 
+    canv_slope->Divide(2,1); 
+
     auto canv_x_error = new TCanvas; 
     canv_x_error->Divide(2,1);
 
@@ -64,6 +74,8 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
 
     auto canv_driftT_vs_driftW = new TCanvas; 
     canv_driftT_vs_driftW->Divide(2,1); 
+
+    struct track_drift_data_t { double w,t,xpivot,slope; }; 
 
     for (const bool is_RHRS : {true, false}) {
 
@@ -118,9 +130,7 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
 
             .Define("track_drift_data", [is_RHRS](Rv<APEX::S2Event>& events){
 
-                using wt_pair = std::pair<double,double>; 
-
-                Rv<wt_pair> ret; 
+                Rv<track_drift_data_t> ret; 
 
                 std::size_t n_hits{0};
                 for_each_track(events, [&](const APEX::VDC::Track& track){
@@ -131,6 +141,9 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
 
                 ret.reserve(n_hits);
 
+                int prev_wire = -1; 
+                Rv<track_drift_data_t> buffer{}; 
+
                 for_each_track(events, [&](const APEX::VDC::Track& track){
                     APEX::VDC::for_each_plane([&]<APEX::VDC::Plane P>(){
 
@@ -139,6 +152,13 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
 
                         double x_int = track.GetIntercept<P>(); 
                         double slope = track.Slope<P>();
+
+                        // compute track's distance to pivot wire
+                        int pivot_wire_num = APEX::VDC::WireNum( is_RHRS, plane, x_int ); 
+                        double dist_to_pivot_wire 
+                            = APEX::VDC::WirePos( is_RHRS, APEX::VDC::number<P>(), pivot_wire_num ); 
+                    
+                        dist_to_pivot_wire = x_int - dist_to_pivot_wire; 
 
                         const auto& group = track.GetGroup<P>();  
 
@@ -149,7 +169,12 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
                             // drift-distance (we use 'w', because in uvw coords, the w-axis is normal to the uv-plane)
                             double w = std::fabs( slope*(x - x_int) );
                             double tau = hit.Time() - track.ToF<P>(x);  
-                            ret.emplace_back( w/APEX::units::mm, tau/APEX::units::ns );
+                            ret.emplace_back( 
+                                w/APEX::units::mm, 
+                                tau/APEX::units::ns, 
+                                dist_to_pivot_wire/APEX::units::mm, 
+                                slope
+                            );
                         }
                     }); 
                 });     
@@ -157,15 +182,28 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
                 return ret; 
             }, {"events"})
             
-            .Define("drift_w", [](const Rv<std::pair<double,double>>& v){
+
+            .Define("slope", [](const Rv<track_drift_data_t>& v){
                 Rv<double> ret; ret.reserve(v.size()); 
-                for (const auto& [w, t] : v) ret.emplace_back(w); 
+                for (const auto& xx : v) ret.emplace_back(xx.slope); 
                 return ret; 
             }, {"track_drift_data"})
 
-            .Define("drift_t", [](const Rv<std::pair<double,double>>& v){
+            .Define("x_minus_x_pivot", [](const Rv<track_drift_data_t>& v){
                 Rv<double> ret; ret.reserve(v.size()); 
-                for (const auto& [w, t] : v) ret.emplace_back(t); 
+                for (const auto& xx : v) ret.emplace_back(xx.xpivot); 
+                return ret; 
+            }, {"track_drift_data"})
+
+            .Define("drift_w", [](const Rv<track_drift_data_t>& v){
+                Rv<double> ret; ret.reserve(v.size()); 
+                for (const auto& xx : v) ret.emplace_back(xx.w); 
+                return ret; 
+            }, {"track_drift_data"})
+
+            .Define("drift_t", [](const Rv<track_drift_data_t>& v){
+                Rv<double> ret; ret.reserve(v.size()); 
+                for (const auto& xx : v) ret.emplace_back(xx.t);                                 
                 return ret; 
             }, {"track_drift_data"});
 
@@ -177,6 +215,22 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
                 Form("%sHRS - Track distance from nearest pivot-wire;x_{intercept} - x_{wire} (mm)",arm.c_str()), 200, 
                 -wire_spacing_mm/2., +wire_spacing_mm/2.
             }, "x_minus_pivot"); 
+
+        
+        auto hist_slope = df_out  
+            .Histo1D<Rv<double>>({
+                "h_slope", 
+                fmt::format("{}HRS - track slopes;dw/du or dw/dv",arm).c_str(), 200, 
+                1., 2.
+            }, "slope"); 
+
+        auto hist_slope_xpivot = df_out  
+            .Histo2D<Rv<double>>({
+                "h_slope_xpivot", 
+                fmt::format("{}HRS - track slopes;x_{{intercept}} - x_{{wire}} (mm);dw/du or dw/dv",arm).c_str(), 
+                100, -wire_spacing_mm/2., +wire_spacing_mm/2.,
+                100, 1., 2.
+            }, "x_minus_x_pivot", "slope"); 
 
         
         auto hist_xpviot_vs_dt = df_out  
@@ -194,8 +248,91 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
                 100, 0.0, 22.5,
                 100, -50., 400.
             }, "drift_w", "drift_t"); 
-
         
+        auto hist_w_vs_t_vs_slope = df_out  
+            .Histo3D<Rv<double>>({
+                "h_w_t_slope", 
+                Form(
+                    "%sHRS - Drift-distance vs Drift-time (Rel. to t_{S2}, ToF corrected);"
+                    "drift-distance (mm);"
+                    "drift-time (rel. to S2-time) (ns);"
+                    "slope", arm.c_str()), 
+                80, 0., 20.,
+                100, -50., 350,
+                100, 1., 2. 
+            }, "drift_w", "drift_t", "slope"); 
+        
+
+        double slice_width = 0.25*APEX::units::mm; 
+        double slice_spacing = 1.*APEX::units::mm; 
+        int n_pts = 17; 
+        PDFCanvas canv_drift_vs_slope(fmt::format("plots/{}HRS_{}_slope_vs_drift_behavior.pdf", arm, run_number)); 
+
+        auto xax = hist_w_vs_t_vs_slope->GetXaxis(); 
+
+        auto file = std::make_unique<TFile>(TString(fmt::format(
+            "histos/{}HRS_{}_drift_behavior_vs_slope.root",arm, run_number)), 
+            "RECREATE"
+        ); 
+        hist_w_vs_t_vs_slope->Write(); 
+        
+        APEX::EventHandler evt_handler(
+            is_RHRS ? APEX::replay::kRHRS : APEX::replay::kLHRS, 
+            31., run_number, nullptr, nullptr            
+        );
+
+        for (int i=1; i<=xax->GetNbins(); i++) {
+            xax->SetRange(i,i); 
+            auto h_slice = dynamic_cast<TH2D*>(
+                hist_w_vs_t_vs_slope->Project3D("yz")
+            );
+            h_slice->SetTitle(Form("%sHRS -- drift-distance range [%.2f mm, %.2f mm];Track slope dw/dv;Drift time (ns)",
+                arm.c_str(),
+                xax->GetBinLowEdge(i), xax->GetBinUpEdge(i)
+            ));
+            canv_drift_vs_slope()->cd(); 
+            h_slice->Draw("col"); 
+
+            //make a graph of the model's guess for the best drift-point
+            std::vector<double> pts_slope, pts_tau; 
+            for (int b=1; b<=h_slice->GetXaxis()->GetNbins(); b++) {
+                double slope = h_slice->GetXaxis()->GetBinCenter(b); 
+                double guess = evt_handler.Drift_T( xax->GetBinCenter(i)*APEX::units::mm, slope, 0 ); 
+                pts_slope.emplace_back(slope);
+                pts_tau.emplace_back(guess/APEX::units::ns); 
+            }
+            auto g = MakeTGraph(pts_slope, pts_tau); 
+            g->SetLineColor(kRed);
+            g->Draw("SAME"); 
+
+            canv_drift_vs_slope.write_page(); 
+        }
+        xax->SetRange(0,0); //reset the range of the x-axis
+        double common_max = dynamic_cast<TH2D*>(hist_w_vs_t_vs_slope->Project3D("xy"))->GetMaximum();
+        PDFCanvas canv_w_vs_model(fmt::format("plots/{}HRS_{}_drift_vs_model.pdf", arm, run_number));
+        for (int i=1; i<=xax->GetNbins(); i++) {
+            xax->SetRange(i,i); 
+            auto h_slice = dynamic_cast<TH1D*>(
+                hist_w_vs_t_vs_slope->Project3D("y")
+            );
+            canv_w_vs_model()->cd();
+            h_slice->SetTitle(Form("%sHRS -- drift-distance range [%.2f mm, %.2f mm];Drift time (ns)",
+                arm.c_str(),
+                xax->GetBinLowEdge(i), xax->GetBinUpEdge(i)
+            ));
+            h_slice->SetMaximum(common_max*1.3);
+            h_slice->SetMinimum(0.);
+            h_slice->Draw("hist");
+            
+            auto line = new TLine(
+                evt_handler.Drift_T( xax->GetBinCenter(i)*APEX::units::mm, 1.5, 0 )/APEX::units::ns, h_slice->GetMinimum(),
+                evt_handler.Drift_T( xax->GetBinCenter(i)*APEX::units::mm, 1.5, 0 )/APEX::units::ns, h_slice->GetMaximum()
+            );
+            line->SetLineColor(kRed);
+            line->Draw("SAME");
+            canv_w_vs_model.write_page();
+        }
+
 
         canv_xpivot->cd(is_RHRS ? 1 : 2);
         
@@ -209,7 +346,7 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
 
         //do an integral of the above hist
         
-        auto xax = hist_x_pivot->GetXaxis(); 
+        xax = hist_x_pivot->GetXaxis(); 
         double sum =0.; 
         const double dx = xax->GetBinWidth(1); 
         for(int i=1; i<=xax->GetNbins(); i++) {
@@ -258,7 +395,61 @@ void test_VDC_drift_calibs(std::string path, std::string path_outgraphic="plots/
         hist_xpviot_vs_dt->DrawCopy("col"); 
 
         canv_driftT_vs_driftW->cd(is_RHRS ? 1 : 2); 
+
+        std::vector<double> pts_w, pts_t;
+        for (int i=1; i<=hist_w_vs_t->GetXaxis()->GetNbins(); i++) {
+            double slope = 1.5; 
+            double w = hist_w_vs_t->GetXaxis()->GetBinCenter(i);  
+            double t = evt_handler.Drift_T( w*APEX::units::mm, slope, 0 )/APEX::units::ns;
+            pts_w.emplace_back(w);
+            pts_t.emplace_back(t); 
+        }
         hist_w_vs_t->DrawCopy("col"); 
+        auto g = MakeTGraph(pts_w, pts_t);
+        g->SetLineColor(kRed);
+        g->Draw("SAME");
+
+        canv_slope->cd(is_RHRS ? 1 : 2); 
+        hist_slope_xpivot->DrawCopy("surf"); 
+
+        /// @brief get y-slice of histogram from ymin to ymax (integration of y-axis from xmin to xmax)
+        auto get_yslice = [](TH2* src, double ymin, double ymax){
+            if (ymax <= ymin) {
+                throw std::logic_error(fmt::format("in <get_yslice>: ymin ({}) <= ymax ({})",ymin,ymax)); 
+            }
+            auto yax = src->GetYaxis();
+            int b0 = yax->FindBin(ymin); 
+            int b1 = yax->FindBin(ymax);
+            auto name = fmt::format("{}_slice_{}_{}", src->GetName(), b0,b1);   
+            return src->ProjectionX(TString(name), b0, b1); 
+        };
+
+        //slice 1 
+        auto slice1 = get_yslice(&(*hist_slope_xpivot), 1.2, 1.4); 
+        auto slice2 = get_yslice(&(*hist_slope_xpivot), 1.4, 1.6); 
+        auto slice3 = get_yslice(&(*hist_slope_xpivot), 1.6, 1.8); 
+
+        std::array<EColor,3> colors = {kBlack, kBlue, kRed}; 
+        int i=0;
+        // scale each histogram by the same amount 
+        for (auto slice : {slice1, slice2, slice3}) {
+            // normalize each bin such that, if each bin had the exact same number of entries, they would all be re-scaled to 1.
+            double norm_fact = slice->Integral() / ((double)slice->GetNbinsX()); 
+            slice->Scale( 1./norm_fact ); 
+            auto col = colors[i]; ++i; 
+            slice->SetLineColor(col); 
+            slice->SetMarkerColor(col); 
+        }
+
+        slice1->SetMaximum(1.5); 
+        slice1->SetMinimum(0.);
+
+        auto legend = new TLegend; 
+        legend->AddEntry( slice1->DrawCopy("L X0"),  "[1.2, 1.4]" ); 
+        legend->AddEntry( slice2->DrawCopy("SAME L X0"), "[1.4, 1.6]" );
+        legend->AddEntry( slice3->DrawCopy("SAME L X0"), "[1.6, 1.8]" );
+        legend->SetHeader("Track Slope");
+        legend->Draw(); 
     }   
 
     //canv_xpivot->Print("plots/x_intercept_minus_x_pivot.pdf");
