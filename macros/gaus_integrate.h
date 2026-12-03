@@ -44,7 +44,7 @@ template<typename F, int DoF> concept SpanCallable = requires(F&& f, std::span<c
     { f(span) } -> std::same_as<double>; 
 };
 
-template<int DoF> using gaus_integ_bound = std::span<const std::pair<double,double>, DoF>; 
+template<int DoF> using gaus_integ_bound = std::pair<std::span<const double,DoF>, std::span<const double,DoF>>; 
 
 template<int DoF> double gaus_integrate(auto&& f, gaus_integ_bound<DoF> integ_bound)
 {
@@ -53,7 +53,8 @@ template<int DoF> double gaus_integrate(auto&& f, gaus_integ_bound<DoF> integ_bo
     static_assert(std::is_invocable_v<decltype(f), std::span<const double,DoF>>, "passed function must be invocable with span of doubles");
 
     // integration bounds
-    const auto& [ xmin, xmax ] = integ_bound.front(); 
+    double xmin = integ_bound.first[0];
+    double xmax = integ_bound.second[0];
 
     double val=0.; 
     std::array<double, DoF> buf; 
@@ -64,7 +65,7 @@ template<int DoF> double gaus_integrate(auto&& f, gaus_integ_bound<DoF> integ_bo
         // we do this using a buffer, where we perform gaussian integration in 'slices' starting with the 
         
         // remaining bounds 
-        gaus_integ_bound<DoF-1> sub_bound{ integ_bound.begin()+1, integ_bound.end() };
+        gaus_integ_bound<DoF-1> sub_bound{ integ_bound.first.last(DoF-1), integ_bound.second.last(DoF-1) };
 
         // call a D-1 dimensional gaus integration 
         for (const auto& [weight, abscissa] : weights_and_abscissa) {
