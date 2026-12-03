@@ -1,4 +1,5 @@
 #include <APEX/units.h>
+#include "gaus_integrate.h"
 // ROOT 
 #include <TH2D.h>
 #include <ROOT/RDataFrame.hxx>
@@ -6,7 +7,9 @@
 #include <APEX/Cerenkov.h>
 #include <TString.h> 
 #include <TCanvas.h> 
+#include <Math/ProbFunc.h> 
 #include <TBox.h> 
+#include <TF1.h> 
 // stdlib
 #include <string> 
 #include <cmath> 
@@ -44,6 +47,10 @@ public:
     }
 }; 
 
+/// @brief Get effective cerenkov mirror x,y position 
+/// @param is_RHRS true=RHRS, false=LHRS
+/// @param i mirror index, i=[0,9]
+/// @return mirror center position in cerenkov mirror plane (x,y)
 std::pair<double,double> get_paddle_pos(bool is_RHRS, int i)
 {
     double x_offset = is_RHRS ? (-106.0*APEX::units::cm) : (-103.7*APEX::units::cm); 
@@ -54,9 +61,12 @@ std::pair<double,double> get_paddle_pos(bool is_RHRS, int i)
     return {x,y}; 
 }; 
 
+/// @return effective mirror width in x-direction
 double mirror_width_X(bool is_RHRS) {
     return is_RHRS ? 68.5*APEX::units::cm : 63.5*APEX::units::cm; 
 }
+
+/// @return effective mirror width in y-direction
 double mirror_width_Y(bool is_RHRS) {
     return is_RHRS ? 47.0*APEX::units::cm : 47.0*APEX::units::cm; 
 }
@@ -72,8 +82,8 @@ bool is_track_associated(bool is_RHRS, int i_pmt, double x, double y)
     auto [x_mirror, y_mirror] = get_paddle_pos(is_RHRS, i_pmt); 
 
     //see if it agrees in the x-direction
-    if ( 0.5*std::fabs(x - x_mirror) > 0.5*mirror_width_X(is_RHRS) ) return false; 
-    if ( 0.5*std::fabs(y - y_mirror) > 0.5*mirror_width_Y(is_RHRS) ) return false; 
+    if ( std::fabs(x - x_mirror) > 0.5*mirror_width_X(is_RHRS) ) return false; 
+    if ( std::fabs(y - y_mirror) > 0.5*mirror_width_Y(is_RHRS) ) return false; 
 
     return true; 
 }
@@ -86,6 +96,7 @@ void draw_all_cerenkov_paddles(std::string path_infile, std::string path_outgrap
 
     auto canv = new TCanvas; 
     PdfWriter pdf_writer; 
+
 
     for (const bool is_RHRS : {true, false}) {
 
@@ -132,7 +143,7 @@ void draw_all_cerenkov_paddles(std::string path_infile, std::string path_outgrap
 
             auto [pad_x, pad_y] = get_paddle_pos(is_RHRS, i); 
 
-    
+                
             hist->DrawCopy("col"); 
 
             const double paddle_x_width = mirror_width_X(is_RHRS); 
