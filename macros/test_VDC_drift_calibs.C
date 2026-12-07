@@ -1,6 +1,7 @@
 
 #include "PDFCanvas.h"
 #include "MakeTGraph.h"
+#include "fit_TH3D_slices.h"
 
 #include <APEX/EventData.hpp>
 #include <APEX/run_parameters.h>
@@ -19,6 +20,7 @@
 // ROOT
 #include <ROOT/RDataFrame.hxx>
 #include <ROOT/RVec.hxx>
+#include <Math/ProbFunc.h> 
 #include <TH2D.h> 
 #include <TCanvas.h>
 #include <TPad.h> 
@@ -30,6 +32,7 @@
 #include <vector> 
 #include <utility> 
 #include <concepts> 
+#include <span> 
 #include <type_traits>
 
 template<typename T> using Rv = ROOT::VecOps::RVec<T>; 
@@ -50,6 +53,74 @@ void for_each_track(Rv<APEX::S2Event>& events, F&& expr) {
     }
     return; 
 } 
+
+/// @brief This drift-model is a skew-normal distribution, with a linear slope for large drift distances.
+/// @param pars parameters of the model, in the order:
+///   - t0_m1: drift-time offset for slope=1, w=0
+///   - t0_m2: drift-time offset for slope=2, w=0
+///   - t1_m1: drift-time offset for slope=1, w=w1
+///   - t1_m2: drift-time offset for slope=2, w=w1
+///   - s0: drift-time width for w=0
+///   - s1: drift-time width for w=w1
+///   - alpha0: skewness parameter for w=0
+///   - v: slope of linear drift-time vs. drift-distance for w>w1   
+///   - w1: drift-distance at which the linear slope begins
+/// @param w drift-distance 
+/// @param tau drift-time
+/// @param slope slope of the track (dw/dx)
+/// @return probability density for finding the 'tau' on the interval [tau, tau+dtau] for a given drift-distance 'w' and track slope 'slope', given the parameters in 'pars'
+double drift_model(const std::span<const double> pars, double w, double tau, double slope)
+{
+    static constexpr std::size_t n_pars = 9; 
+    if (pars.size() != n_pars) throw std::invalid_argument(fmt::format(
+        "<drift_model>: expected {} parameters, but got {}", n_pars, pars.size()
+    ));
+
+    static constexpr double slope0{1.}, slope1{2.};  
+    double slope_interp = (slope - slope0)/(slope1 - slope0); 
+    
+    // extract the parameters 
+    const double& t0_m1 = pars[0];
+    const double& t0_m2 = pars[1];
+    const double& t1_m1 = pars[2];
+    const double& t1_m2 = pars[3];
+    const double& s0 = pars[4];
+    const double& s1 = pars[5];
+    const double& alpha0 = pars[6];
+    const double& v  = pars[7];
+    const double& w1 = pars[8];
+
+    double ww = w/w1; 
+    
+    // linear slope interpolation parameter
+    double t0 = t0_m1 + slope_interp*(t0_m2 - t0_m1);
+    double t1 = t1_m1 + slope_interp*(t1_m2 - t1_m1);
+    double sigma    = s0 + (s1 - s0)*std::min(ww, 1.0);
+    double alpha    = alpha0 * std::max(1. - ww, 0.); 
+
+    const bool is_linear_region = (w >= w1);
+
+    double t_offset = is_linear_region ? 
+        (w - w1)*v + t1 : 
+        t0 + (t1 - t0)*ww;
+
+    double t = (tau - t_offset)/sigma;
+
+    double Phi = is_linear_region ? 1. : 2. * ROOT::Math::normal_cdf(alpha*t);
+
+    static const double norm = 1./std::sqrt(2.*3.14159265);
+
+    double prob = Phi * std::exp(-0.5*t*t)*norm/sigma;
+    
+    if (prob != prob) throw std::runtime_error(fmt::format(
+        "<drift_model>: probability is NaN for w={:.3f}, tau={:.3f}, slope={:.3f} \n"
+        "with model params: t0_m1={:.3f}, t0_m2={:.3f}, t1_m1={:.3f}, t1_m2={:.3f}, s0={:.3f}, s1={:.3f}, alpha0={:.3f}, v={:.3f}, w1={:.3f}", 
+        w, tau, slope, t0_m1, t0_m2, t1_m1, t1_m2, s0, s1, alpha0, v, w1
+    ));
+
+    // this is a skew-normal distribution, with offset t_offset, scale sigma, and skewness alpha.
+    return prob;
+}
 
 void test_VDC_drift_calibs(std::string path, int run_number=4016, std::string path_outgraphic="plots/drift_time_vs_drift_dist")
 {
@@ -261,8 +332,8 @@ void test_VDC_drift_calibs(std::string path, int run_number=4016, std::string pa
                 100, -50., 350,
                 100, 1., 2. 
             }, "drift_w", "drift_t", "slope"); 
-        
 
+    
         double slice_width = 0.25*APEX::units::mm; 
         double slice_spacing = 1.*APEX::units::mm; 
         int n_pts = 17; 
@@ -275,7 +346,39 @@ void test_VDC_drift_calibs(std::string path, int run_number=4016, std::string pa
             "RECREATE"
         ); 
         hist_w_vs_t_vs_slope->Write(); 
-        
+
+
+        // fit the 3d histogram 
+        std::vector<slice_fit_detail::param_t> fit_params{
+            {"t0_m1", -25., 5.}, 
+            {"t0_m2", -25., 5.}, 
+            {"t1_m1",  15., 5.}, 
+            {"t1_m2",  15., 5.}, 
+            {"s0",     10., 3.}, 
+            {"s1",     10., 3.}, 
+            {"alpha0",  0., 0.5}, 
+            {"v",       22., 1.}, 
+            {"w1",      2.5, 0.5}
+        }; 
+
+        auto fit_result = fit_TH3D_slices(
+            *hist_w_vs_t_vs_slope, 
+            drift_model, fit_params, 
+            slice_fit_detail::kY
+        );
+
+        if (!fit_result) {
+            fmt::print(stderr, "Fit did not converge for {}HRS run {}!\n", arm, run_number); 
+        } else {
+            fmt::print("Fit converged for {}HRS run {}!\n", arm, run_number); 
+            for (std::size_t i=0; i<fit_result.values.size(); i++) {
+                fmt::print(
+                    "  {:<10} = {:>10.4f} +/- {:>10.4f}\n", 
+                    fit_params[i].name, fit_result.values[i], fit_result.errors[i]
+                ); 
+            }
+        } 
+
         APEX::EventHandler evt_handler(
             is_RHRS ? APEX::replay::kRHRS : APEX::replay::kLHRS, 
             31., run_number, nullptr, nullptr            
@@ -294,7 +397,7 @@ void test_VDC_drift_calibs(std::string path, int run_number=4016, std::string pa
             h_slice->Draw("col"); 
 
             //make a graph of the model's guess for the best drift-point
-            std::vector<double> pts_slope, pts_tau; 
+            /*std::vector<double> pts_slope, pts_tau; 
             for (int b=1; b<=h_slice->GetXaxis()->GetNbins(); b++) {
                 double slope = h_slice->GetXaxis()->GetBinCenter(b); 
                 double guess = evt_handler.Drift_T( xax->GetBinCenter(i)*APEX::units::mm, slope, 0 ); 
@@ -303,7 +406,7 @@ void test_VDC_drift_calibs(std::string path, int run_number=4016, std::string pa
             }
             auto g = MakeTGraph(pts_slope, pts_tau); 
             g->SetLineColor(kRed);
-            g->Draw("SAME"); 
+            g->Draw("SAME"); */ 
 
             canv_drift_vs_slope.write_page(); 
         }
