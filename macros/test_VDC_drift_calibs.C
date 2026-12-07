@@ -2,6 +2,7 @@
 #include "PDFCanvas.h"
 #include "MakeTGraph.h"
 #include "fit_TH3D_slices.h"
+#include "TAxisIterator.hpp"
 
 #include <APEX/EventData.hpp>
 #include <APEX/run_parameters.h>
@@ -17,14 +18,17 @@
 //#include <analysis_utils/ROOT/MakeTGraph.hpp> 
 // fmt
 #include <fmt/format.h>
+#include <fmt/printf.h> 
 // ROOT
 #include <ROOT/RDataFrame.hxx>
 #include <ROOT/RVec.hxx>
 #include <Math/ProbFunc.h> 
 #include <TH2D.h> 
+#include <TF1.h>
 #include <TCanvas.h>
 #include <TPad.h> 
 #include <TGraph.h>
+#include <TStyle.h> 
 #include <TLine.h> 
 #include <TLegend.h> 
 // stdlib
@@ -71,6 +75,11 @@ void for_each_track(Rv<APEX::S2Event>& events, F&& expr) {
 /// @return probability density for finding the 'tau' on the interval [tau, tau+dtau] for a given drift-distance 'w' and track slope 'slope', given the parameters in 'pars'
 double drift_model(const std::span<const double> pars, double w, double tau, double slope)
 {
+    // this is -2 ln(10^{-12}), an arbitrary minimum value which could never reasonably contribute to 
+    // an overall 'p' constructed as a finite sum, distinct from zero. 
+    // therefore, if the combination |(t - t_offset)/sigma|^2 is ever greater than this value, just return p = 0.; 
+    static constexpr double minus_2_log_p_min = 55.2620; 
+
     static constexpr std::size_t n_pars = 9; 
     if (pars.size() != n_pars) throw std::invalid_argument(fmt::format(
         "<drift_model>: expected {} parameters, but got {}", n_pars, pars.size()
@@ -105,12 +114,21 @@ double drift_model(const std::span<const double> pars, double w, double tau, dou
         t0 + (t1 - t0)*ww;
 
     double t = (tau - t_offset)/sigma;
+    double arg = t*t; 
+    
+    // check to see if this probability is meaningfully distinct from 0. if it is not, return 0. 
+    if (arg > minus_2_log_p_min) return 0.; 
 
     double Phi = is_linear_region ? 1. : 2. * ROOT::Math::normal_cdf(alpha*t);
 
     static const double norm = 1./std::sqrt(2.*3.14159265);
 
     double prob = Phi * std::exp(-0.5*t*t)*norm/sigma;
+
+    /*fmt::print("<drift_model>: probability={:.4e} for w={:4.1f}, tau={:+5.1f}, slope={:5.3f} \n",
+        //"with model params: t0_m1={:.3f}, t0_m2={:.3f}, t1_m1={:.3f}, t1_m2={:.3f}, s0={:.3f}, s1={:.3f}, alpha0={:.3f}, v={:.3f}, w1={:.3f}\n", 
+        prob, w, tau, slope //, t0_m1, t0_m2, t1_m1, t1_m2, s0, s1, alpha0, v, w1
+    );*/  
     
     if (prob != prob) throw std::runtime_error(fmt::format(
         "<drift_model>: probability is NaN for w={:.3f}, tau={:.3f}, slope={:.3f} \n"
@@ -332,6 +350,11 @@ void test_VDC_drift_calibs(std::string path, int run_number=4016, std::string pa
                 100, -50., 350,
                 100, 1., 2. 
             }, "drift_w", "drift_t", "slope"); 
+            
+        // 3 axes for the above histogram 
+        auto ax_w = hist_w_vs_t_vs_slope->GetXaxis(); 
+        auto ax_t = hist_w_vs_t_vs_slope->GetYaxis(); 
+        auto ax_m = hist_w_vs_t_vs_slope->GetZaxis(); 
 
     
         double slice_width = 0.25*APEX::units::mm; 
@@ -361,38 +384,25 @@ void test_VDC_drift_calibs(std::string path, int run_number=4016, std::string pa
             {"w1",      2.5, 0.5}
         }; 
 
-        auto fit_result = fit_TH3D_slices(
-            *hist_w_vs_t_vs_slope, 
-            drift_model, fit_params, 
-            slice_fit_detail::kY
-        );
-
-        if (!fit_result) {
-            fmt::print(stderr, "Fit did not converge for {}HRS run {}!\n", arm, run_number); 
-        } else {
-            fmt::print("Fit converged for {}HRS run {}!\n", arm, run_number); 
-            for (std::size_t i=0; i<fit_result.values.size(); i++) {
-                fmt::print(
-                    "  {:<10} = {:>10.4f} +/- {:>10.4f}\n", 
-                    fit_params[i].name, fit_result.values[i], fit_result.errors[i]
-                ); 
-            }
-        } 
-
         APEX::EventHandler evt_handler(
             is_RHRS ? APEX::replay::kRHRS : APEX::replay::kLHRS, 
             31., run_number, nullptr, nullptr            
         );
 
-        for (int i=1; i<=xax->GetNbins(); i++) {
-            xax->SetRange(i,i); 
+
+        // draw w-slices of the slope-dependence of the drift model 
+        for (const auto& [iw, w] : range_iterator(ax_w)) {
+            ax_w->SetRange(iw,iw); 
+            
             auto h_slice = dynamic_cast<TH2D*>(
                 hist_w_vs_t_vs_slope->Project3D("yz")
             );
+            
             h_slice->SetTitle(Form("%sHRS -- drift-distance range [%.2f mm, %.2f mm];Track slope dw/dv;Drift time (ns)",
                 arm.c_str(),
-                xax->GetBinLowEdge(i), xax->GetBinUpEdge(i)
+                ax_w->GetBinLowEdge(iw), ax_w->GetBinUpEdge(iw)
             ));
+            
             canv_drift_vs_slope()->cd(); 
             h_slice->Draw("col"); 
 
@@ -410,29 +420,103 @@ void test_VDC_drift_calibs(std::string path, int run_number=4016, std::string pa
 
             canv_drift_vs_slope.write_page(); 
         }
-        xax->SetRange(0,0); //reset the range of the x-axis
+
+
+        auto f1d_drift_fit = new TF1("fcn_drift_fit", [](const double* X, const double* par){
+            return par[11]*drift_model(std::span<const double>(par, 9), par[9], X[0], par[10]); 
+        }, ax_t->GetXmin(), ax_t->GetXmax(), 12); 
+
+
+        std::vector<double> starting_pars{
+            -25., -25., 10., 10., 10., 10., +2.,  21., 2.5, 
+            0., // w     - drift-distance
+            0., // slope - track-slope 
+            0.  // overall scale factor 
+        }; 
+        f1d_drift_fit->SetParameters(starting_pars.data()); 
+
+        // draw w-slices of the drift model (all slope values)
+        ax_w->SetRange(0,0); //reset the range of the x-axis
         double common_max = dynamic_cast<TH2D*>(hist_w_vs_t_vs_slope->Project3D("xy"))->GetMaximum();
+        common_max = 30.; 
         PDFCanvas canv_w_vs_model(fmt::format("plots/{}HRS_{}_drift_vs_model.pdf", arm, run_number));
-        for (int i=1; i<=xax->GetNbins(); i++) {
-            xax->SetRange(i,i); 
-            auto h_slice = dynamic_cast<TH1D*>(
-                hist_w_vs_t_vs_slope->Project3D("y")
-            );
-            canv_w_vs_model()->cd();
-            h_slice->SetTitle(Form("%sHRS -- drift-distance range [%.2f mm, %.2f mm];Drift time (ns)",
-                arm.c_str(),
-                xax->GetBinLowEdge(i), xax->GetBinUpEdge(i)
-            ));
-            h_slice->SetMaximum(common_max*1.3);
-            h_slice->SetMinimum(0.);
-            h_slice->Draw("hist");
+        gStyle->SetOptStat(0); 
+        for (const auto& [iw, w] : range_iterator(ax_w)) {
+
+            ax_w->SetRange(iw,iw); 
+
+            f1d_drift_fit->SetParameter(9,  w); 
+            f1d_drift_fit->SetParameter(10, 1.5);
+            f1d_drift_fit->SetParameter(11, 1.); 
+
+            const double slope_range = 0.075; 
+            const EColor slope_colors[] = {kRed, kBlue}; 
+            int i_slope=0; 
+
+            auto legend = new TLegend(0.60,0.70, 0.90,0.90); 
+
+            for (double slope : {1.2, 1.6}) {
+
+                auto color = slope_colors[i_slope]; 
+
+                double min_slope = slope - slope_range/2.; 
+                double max_slope = slope + slope_range/2.; 
+
+                //set the particular slope range
+                ax_m->SetRange( 
+                    ax_m->FindBin(min_slope), 
+                    ax_m->FindBin(max_slope)
+                ); 
+                min_slope = ax_m->GetBinLowEdge(ax_m->FindBin(min_slope)); 
+                max_slope = ax_m->GetBinUpEdge(ax_m->FindBin(max_slope)); 
+
+                auto h_slice = dynamic_cast<TH1D*>(
+                    hist_w_vs_t_vs_slope->Project3D("y")
+                );
+                canv_w_vs_model()->cd();
+                h_slice->SetTitle(fmt::format("{}HRS -- drift-distance range [{:.2f} mm, {:.2f} mm];Drift time (ns);TDC hit frequency (arb. units)",
+                    arm,
+                    ax_w->GetBinLowEdge(iw), 
+                    ax_w->GetBinUpEdge(iw)
+                ).c_str());
+                h_slice->Scale( ((double)ax_t->GetNbins()) / h_slice->Integral() ); 
+                h_slice->SetMaximum( common_max );
+                h_slice->SetMinimum(0.);
+                h_slice->SetLineColor(color); 
+                h_slice->SetLineStyle(kSolid);
+                legend->AddEntry(
+                    h_slice->DrawCopy(i_slope==0 ? "HIST" : "SAME HIST"), 
+                    fmt::format("[{:.2f}, {:.2f}]",min_slope,max_slope).c_str()
+                );
+
+                //draw the TF1.
+                // first, we need to scale the function properly:  
+                double sum=0.; 
+                for (const auto& [itau, bin_tau] : range_iterator(ax_t)) {
+
+                    double pdf_val = f1d_drift_fit->Eval(bin_tau); 
+                    sum += pdf_val;
+                }
+                // scale factor
+                double scale_factor = h_slice->Integral() / sum; 
+                f1d_drift_fit->SetParameter(11, scale_factor);
+                f1d_drift_fit->SetLineColor(color);  
+                f1d_drift_fit->SetLineStyle(kDotted); 
+                f1d_drift_fit->DrawCopy("SAME"); 
+
+                ++i_slope; 
+            }
             
             auto line = new TLine(
-                evt_handler.Drift_T( xax->GetBinCenter(i)*APEX::units::mm, 1.5, 0 )/APEX::units::ns, h_slice->GetMinimum(),
-                evt_handler.Drift_T( xax->GetBinCenter(i)*APEX::units::mm, 1.5, 0 )/APEX::units::ns, h_slice->GetMaximum()
+                evt_handler.Drift_T( w*APEX::units::mm, 1.5, 0 )/APEX::units::ns, common_max,
+                evt_handler.Drift_T( w*APEX::units::mm, 1.5, 0 )/APEX::units::ns, common_max
             );
+            
             line->SetLineColor(kRed);
             line->Draw("SAME");
+
+            legend->SetHeader("Track-Slope range"); 
+            legend->Draw(); 
             canv_w_vs_model.write_page();
         }
 
